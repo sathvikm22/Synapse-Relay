@@ -1,4 +1,4 @@
-import { OBSTACLES, WORLD, collidesWithObstacle, stepPosition } from "./simulation.js";
+import { OBSTACLES, WORLD, collidesWithObstacle, stepPosition } from "./simulation.js?v=1.0.3";
 
 const VIEW_IDS = ["landing", "lobby", "game", "result"];
 const WIDTH = WORLD.width;

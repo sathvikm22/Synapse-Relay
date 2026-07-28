@@ -25,3 +25,9 @@ The project does not require secrets to run. Deployment provider credentials and
 **Problem:** The app log contained a `405` for Render's `HEAD /` probe and a `404` for a browser favicon request. Neither stopped the service, but both made the deployment log look unhealthy.
 
 **Fix:** Added lightweight `HEAD /` and `/favicon.ico` handlers. The root health probe now returns `200`; the favicon request returns `204` until branded icon artwork is added.
+
+## Browser retained an earlier deployed stylesheet
+
+**Problem:** The deployed server returned the current CSS, but a previously opened browser tab continued to use its cached stylesheet after a redeploy.
+
+**Fix:** The root HTML now uses a release version on the CSS, client module, and shared simulation-module URLs. Because the root document is served with `Cache-Control: no-store`, every navigation fetches the matching release assets.
