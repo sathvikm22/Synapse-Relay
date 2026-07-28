@@ -16,7 +16,7 @@ html { background:#e7e7e7; } body { color:var(--ink); background:linear-gradient
 .metric-grid div:nth-child(-n+4) { border-bottom:1px solid var(--line); }
 
 .touch-controls { display:none; }
-@media (hover:none), (pointer:coarse) {
+@media (hover:none), (pointer:coarse), (max-width:720px) {
   .arena-key { display:none; }
   .touch-controls { position:absolute;right:10px;bottom:10px;display:grid;justify-items:center;gap:5px;z-index:2;user-select:none;-webkit-user-select:none; }
   .touch-controls-label { padding:3px 6px;border:1px solid rgba(0,0,0,.24);border-radius:4px;background:rgba(255,255,255,.9);color:#111;font:7px var(--mono);letter-spacing:.08em; }
