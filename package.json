@@ -1,0 +1,10 @@
+{
+  "name": "synapse-relay",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test:client": "node tests/test_client_simulation.mjs",
+    "test:server": "python3 -m unittest tests.test_server",
+    "test": "npm run test:client && npm run test:server"
+  }
+}

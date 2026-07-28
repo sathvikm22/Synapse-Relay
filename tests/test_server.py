@@ -1,0 +1,65 @@
+"""Black-box checks for the FastAPI room API and WebSocket protocol."""
+
+import unittest
+
+from fastapi.testclient import TestClient
+
+from server.main import app, rooms
+
+
+class ServerTestCase(unittest.TestCase):
+    def setUp(self) -> None:
+        rooms.clear()
+        self.client = TestClient(app)
+
+    def tearDown(self) -> None:
+        rooms.clear()
+
+    def test_health_and_room_lookup(self) -> None:
+        health = self.client.get("/api/health")
+        self.assertEqual(health.status_code, 200)
+        self.assertEqual(health.json()["status"], "ok")
+        self.assertEqual(health.json()["tickRate"], 30)
+
+        created = self.client.post("/api/rooms", json={"name": "  Ada  Lovelace "})
+        self.assertEqual(created.status_code, 200)
+        payload = created.json()
+        self.assertEqual(payload["hostName"], "Ada Lovelace")
+        self.assertEqual(len(payload["roomCode"]), 4)
+
+        lookup = self.client.get(f"/api/rooms/{payload['roomCode']}")
+        self.assertEqual(lookup.status_code, 200)
+        self.assertTrue(lookup.json()["available"])
+
+    def test_websocket_ping_and_newest_input_wins(self) -> None:
+        room_code = self.client.post("/api/rooms", json={"name": "Host"}).json()["roomCode"]
+
+        with self.client.websocket_connect(f"/ws/{room_code}?name=Host") as first:
+            first.receive_json()  # Host joined state.
+            with self.client.websocket_connect(f"/ws/{room_code}?name=Guest") as second:
+                first.receive_json()  # Guest joined state for player one.
+                second.receive_json()  # Guest joined state for player two.
+                first.send_json({"type": "input", "seq": 2, "right": True})
+                first.send_json({"type": "input", "seq": 1, "left": True})
+                first.send_json({"type": "ping", "id": "health-check"})
+
+                saw_pong = False
+                latest_state = None
+                for _ in range(12):
+                    message = first.receive_json()
+                    if message["type"] == "pong":
+                        saw_pong = message["id"] == "health-check"
+                    if message["type"] == "state":
+                        latest_state = message
+                    if saw_pong and latest_state is not None:
+                        break
+
+                self.assertTrue(saw_pong)
+                self.assertIsNotNone(latest_state)
+                host = latest_state["players"]["p1"]
+                self.assertEqual(host["lastProcessedSeq"], 2)
+                self.assertGreater(host["x"], 175)
+
+
+if __name__ == "__main__":
+    unittest.main()

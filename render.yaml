@@ -1,0 +1,6 @@
+services:
+  - type: web
+    name: synapse-relay
+    runtime: docker
+    healthCheckPath: /api/health
+    autoDeploy: true

@@ -1,0 +1,11 @@
+# Phase 5 implementation log
+
+## Completed work
+
+- Added `tests/test_server.py` for the health endpoint, room creation/lookup, WebSocket ping/pong, and ordered-input guard.
+- Added `npm test` to run both the existing client movement test and new server checks.
+- Aligned browser diagonal collision resolution with the server’s movement order.
+- Added Docker deployment files: `Dockerfile`, `.dockerignore`, and `render.yaml`.
+- Expanded the README with setup, testing, deployment, project map, and known scope limits.
+- Added architecture, protocol, testing, deployment, and interview documents.
+- Completed the Phase 5 documentation and logging set.
