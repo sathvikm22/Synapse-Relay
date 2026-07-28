@@ -28,6 +28,7 @@ const elements = {
 };
 
 const keys = new Set();
+const touchPointers = new Map();
 const simulation = { tick: 1842, sequence: 0, timer: 90, accumulator: 0, lastFrame: 0, running: false, muted: false, events: [], activity: Array(30).fill(0) };
 const players = {
   one: { id: "one", name: "VECTOR", x: 175, y: 323, spawnX: 175, spawnY: 323, color: "#111111", trail: [], score: 0, chaser: true, direction: { x: 1, y: 0 } },
@@ -246,7 +247,7 @@ function syncServerState(message) {
   simulation.timer = message.timer;
   if (message.event && message.event !== network.lastEvent) { addEvent(message.event); network.lastEvent = message.event; }
   updateScoreboard(); updateMetrics(); setTimer(); updateConnectionUI();
-  if (!message.ready) elements.message.textContent = "WAITING FOR PLAYER 2";
+  if (!message.ready) elements.message.textContent = "WAITING FOR PLAYER 2 TO OPEN MATCH";
   if (message.event === "Match complete") {
     simulation.running = false;
     elements.finalP1.textContent = players.one.score;
@@ -322,7 +323,13 @@ function isKeyDown(player) {
   const map = player.id === "one"
     ? { up: ["w", "W"], down: ["s", "S"], left: ["a", "A"], right: ["d", "D"] }
     : { up: ["ArrowUp"], down: ["ArrowDown"], left: ["ArrowLeft"], right: ["ArrowRight"] };
-  return { up: map.up.some((key) => keys.has(key)), down: map.down.some((key) => keys.has(key)), left: map.left.some((key) => keys.has(key)), right: map.right.some((key) => keys.has(key)) };
+  const touchActive = (direction) => [...touchPointers.values()].includes(direction);
+  return {
+    up: touchActive("up") || map.up.some((key) => keys.has(key)),
+    down: touchActive("down") || map.down.some((key) => keys.has(key)),
+    left: touchActive("left") || map.left.some((key) => keys.has(key)),
+    right: touchActive("right") || map.right.some((key) => keys.has(key)),
+  };
 }
 
 function movePlayer(player, delta) {
@@ -476,9 +483,20 @@ function bindControls() {
   }));
   document.querySelectorAll(".toggle-row input").forEach((input) => input.addEventListener("change", (event) => addEvent(`${event.target.closest("label").querySelector("span").textContent} ${event.target.checked ? "enabled" : "disabled"}`)));
   document.querySelector("#reset-sim").addEventListener("click", () => { clearSimulationTimers(); ["latency", "packet-loss", "jitter"].forEach((id) => { const input = document.querySelector(`#${id}`); input.value = 0; input.dispatchEvent(new Event("input")); }); document.querySelectorAll(".toggle-row input").forEach((input) => { input.checked = true; }); Object.assign(network.simulation, { sent: 0, received: 0, dropped: 0 }); network.pendingPings.clear(); network.rttMs = null; addEvent("Network simulation reset"); toast("Simulation reset"); });
+  document.querySelectorAll("[data-touch-direction]").forEach((button) => {
+    const releaseTouch = (event) => touchPointers.delete(event.pointerId);
+    button.addEventListener("pointerdown", (event) => {
+      event.preventDefault();
+      button.setPointerCapture(event.pointerId);
+      touchPointers.set(event.pointerId, button.dataset.touchDirection);
+    });
+    button.addEventListener("pointerup", releaseTouch);
+    button.addEventListener("pointercancel", releaseTouch);
+    button.addEventListener("lostpointercapture", releaseTouch);
+  });
   document.addEventListener("keydown", (event) => { if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", " "].includes(event.key)) event.preventDefault(); if (["w", "W", "a", "A", "s", "S", "d", "D", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)) keys.add(event.key); });
   document.addEventListener("keyup", (event) => keys.delete(event.key));
-  window.addEventListener("blur", () => keys.clear());
+  window.addEventListener("blur", () => { keys.clear(); touchPointers.clear(); });
   window.addEventListener("hashchange", () => showRoute(routeFromHash()));
 }
 

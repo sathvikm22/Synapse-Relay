@@ -8,13 +8,14 @@ Run this after the automated checks to show the multiplayer behaviour to an inte
 2. Open `http://localhost:8000` in two separate browser profiles, devices, or incognito windows.
 3. In window A, create a room and copy the code.
 4. In window B, join that code and start the match in both windows.
-5. Use WASD in the Player 1 window and arrow keys in the Player 2 window.
+5. Use WASD in the Player 1 window and arrow keys in the Player 2 window. On a phone or tablet, use the on-screen touch D-pad after both players are connected.
 
 ## Expected checks
 
 | Check | Expected result |
 | --- | --- |
 | Room creation | A four-character code is created and the second browser can join it. |
+| Match readiness | Both users must press **Open match room**; before that, the first player sees the waiting message and movement is intentionally paused. |
 | Movement | Each player moves only with their assigned controls and cannot pass through walls. |
 | Tag | Contact swaps chaser/runner roles, awards a point, and returns both players to spawn. |
 | Authority | Both windows agree on scores, timer, role, and final result. |

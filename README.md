@@ -52,6 +52,7 @@ This design keeps the game responsive under latency while ensuring both browsers
 - Snapshot interpolation for the remote player
 - Latency, jitter, and packet-loss simulation plus live network metrics
 - Reconnect handling and server-side rejection of out-of-order input
+- On-screen touch D-pad for phone and tablet players, alongside desktop keyboard controls
 
 ## Why the server is authoritative
 

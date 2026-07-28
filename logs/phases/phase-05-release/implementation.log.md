@@ -9,3 +9,4 @@
 - Expanded the README with setup, testing, deployment, project map, and known scope limits.
 - Added architecture, protocol, testing, deployment, and interview documents.
 - Completed the Phase 5 documentation and logging set.
+- Added a follow-up deployment usability fix: touch D-pad controls for coarse-pointer devices, explicit waiting text until both players enter the match, and quiet handling for platform HEAD/favicon requests.

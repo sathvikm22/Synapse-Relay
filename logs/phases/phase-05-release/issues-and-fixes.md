@@ -11,3 +11,17 @@
 ## No deployment credentials required
 
 The project does not require secrets to run. Deployment provider credentials and domain ownership remain outside the repository and are intentionally not logged.
+
+## Deployed room appeared connected but controls did not move
+
+**Problem:** The deployed browser log showed one WebSocket connection. The authoritative server correctly keeps `ready` false, and therefore ignores movement until a second player has opened the same room. On phones there was also no usable keyboard input method.
+
+**Fix:** The waiting message now explicitly says that Player 2 must open the match. Coarse-pointer devices now display an on-screen D-pad that feeds the same numbered input stream as keyboard controls.
+
+**Verification:** A live two-browser check connected both players and showed `Authoritative server` / `Connected` with no browser console errors. The automated test suite remains green.
+
+## Render logged HEAD and favicon 404 responses
+
+**Problem:** The app log contained a `405` for Render's `HEAD /` probe and a `404` for a browser favicon request. Neither stopped the service, but both made the deployment log look unhealthy.
+
+**Fix:** Added lightweight `HEAD /` and `/favicon.ico` handlers. The root health probe now returns `200`; the favicon request returns `204` until branded icon artwork is added.

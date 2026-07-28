@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -277,6 +277,18 @@ async def game_socket(websocket: WebSocket, room_code: str) -> None:
 
 app.mount("/css", StaticFiles(directory=ROOT / "css"), name="css")
 app.mount("/js", StaticFiles(directory=ROOT / "js"), name="js")
+
+
+@app.head("/", include_in_schema=False)
+async def index_head() -> Response:
+    """Answer platform health probes without generating a 405 log entry."""
+    return Response(status_code=200)
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+async def favicon() -> Response:
+    """Silence the browser's automatic favicon request until branded art is added."""
+    return Response(status_code=204)
 
 
 @app.get("/", include_in_schema=False)
