@@ -8,7 +8,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="./css/styles.css?v=1.0.3" />
+    <link rel="stylesheet" href="./css/styles.css?v=1.1.0" />
   </head>
   <body>
     <div class="ambient ambient-one"></div>
@@ -62,12 +62,13 @@
       <section id="lobby-view" class="view lobby-view is-hidden" aria-labelledby="lobby-title">
         <header class="simple-header"><a class="brand" href="#landing"><span class="brand-mark"><i></i><i></i><i></i></span><span>SYNAPSE <b>RELAY</b></span></a><button class="text-button" data-route="landing">← Back home</button></header>
         <div class="lobby-layout">
-          <div class="lobby-copy"><p class="eyebrow"><span></span> ROOM SETUP</p><h1 id="lobby-title">Bring a rival.<br /><em>Keep your edge.</em></h1><p>Share the room code, then open the match from both browsers. FastAPI keeps the two-player arena authoritative.</p></div>
+          <div class="lobby-copy"><p class="eyebrow"><span></span> ROOM SETUP</p><h1 id="lobby-title">Bring a rival.<br /><em>Keep your edge.</em></h1><p>Share the room code, then ready up. The authoritative match begins only when both players confirm.</p></div>
           <div class="room-card">
             <div class="room-card-head"><span>ROOM CODE</span><button id="copy-room" class="icon-button" title="Copy room code" aria-label="Copy room code">⧉</button></div>
             <strong id="room-code" class="room-code">X7K2</strong>
-            <div class="room-slots"><div class="room-slot active"><span class="slot-avatar cyan">01</span><span><b id="lobby-player-one">Player One</b><small>Connecting when match opens</small></span><i>READY</i></div><div class="room-slot"><span class="slot-avatar coral">02</span><span><b>Waiting for player</b><small>Share your code to begin</small></span><i class="waiting">OPEN</i></div></div>
-            <div class="room-card-actions"><button id="launch-room" class="primary-button wide">Open match room <span>→</span></button><button class="copy-link" id="share-room">Copy invite link</button></div>
+            <div class="room-slots"><div class="room-slot active"><span class="slot-avatar cyan">01</span><span><b id="lobby-player-one">Player One</b><small id="lobby-player-one-status">Joining lobby</small></span><i id="lobby-player-one-ready">CONNECTING</i></div><div class="room-slot"><span class="slot-avatar coral">02</span><span><b id="lobby-player-two">Waiting for player</b><small id="lobby-player-two-status">Share your code to begin</small></span><i id="lobby-player-two-ready" class="waiting">OPEN</i></div></div>
+            <p id="lobby-match-status" class="lobby-match-status">Waiting for an opponent to join.</p>
+            <div class="room-card-actions"><button id="launch-room" class="primary-button wide">Ready &amp; enter match <span>→</span></button><button class="copy-link" id="share-room">Copy invite link</button></div>
           </div>
         </div>
       </section>
@@ -115,6 +116,7 @@
                 <div><span>PENDING</span><b id="metric-pending">0</b></div><div><span>SIM. LOSS</span><b id="metric-loss">0<small>%</small></b></div>
               </div>
               <div class="activity"><div class="activity-head"><span>INPUT ACTIVITY</span><small>LIVE</small></div><div id="activity-bars" class="activity-bars" aria-label="Recent input activity"></div></div>
+              <div class="performance-dashboard"><div class="section-title"><span>MATCH PERFORMANCE</span><small>LIVE</small></div><div class="performance-grid"><div><span>AVG RTT</span><b id="perf-average-rtt">—</b></div><div><span>LOSS</span><b id="perf-loss">0%</b></div><div><span>RECONCILES</span><b id="perf-reconciliations">0</b></div><div><span>AVG ERROR</span><b id="perf-average-error">0.0 px</b></div></div></div>
               <div class="control-section"><div class="section-title"><span>SIMULATION</span><button id="reset-sim" class="inline-button">Reset</button></div>
                 <label class="slider-row"><span>Latency <b id="latency-out">0 ms</b></span><input id="latency" type="range" min="0" max="500" value="0" /></label>
                 <label class="slider-row"><span>Packet loss <b id="loss-out">0%</b></span><input id="packet-loss" type="range" min="0" max="20" value="0" /></label>
@@ -130,11 +132,11 @@
       </section>
 
       <section id="result-view" class="view result-view is-hidden" aria-labelledby="result-title">
-        <header class="simple-header"><a class="brand" href="#landing"><span class="brand-mark"><i></i><i></i><i></i></span><span>NETCODE <b>ARENA</b></span></a><span class="nav-kicker">MATCH COMPLETE</span></header>
-        <div class="result-card"><p class="eyebrow"><span></span> FINAL SNAPSHOT</p><h1 id="result-title">Vector wins.</h1><p class="result-summary">A clean local simulation run with no reconciliation required.</p><div class="final-score"><span>VECTOR <b id="final-p1">0</b></span><i>:</i><span><b id="final-p2">0</b> NOVA</span></div><div class="result-metrics"><div><span>AVG RTT</span><b>0 ms</b></div><div><span>RECONCILIATIONS</span><b>0</b></div><div><span>MAX ERROR</span><b>0.0 px</b></div></div><div class="result-actions"><button id="rematch" class="primary-button">Play again <span>↻</span></button><button class="secondary-button" data-route="lobby">Return to lobby</button></div></div>
+        <header class="simple-header"><a class="brand" href="#landing"><span class="brand-mark"><i></i><i></i><i></i></span><span>SYNAPSE <b>RELAY</b></span></a><span class="nav-kicker">MATCH COMPLETE</span></header>
+        <div class="result-card"><p class="eyebrow"><span></span> FINAL SNAPSHOT</p><h1 id="result-title">Vector wins.</h1><p class="result-summary">Authoritative match telemetry captured below.</p><div class="final-score"><span>VECTOR <b id="final-p1">0</b></span><i>:</i><span><b id="final-p2">0</b> NOVA</span></div><div class="result-metrics"><div><span>AVG RTT</span><b id="result-average-rtt">—</b></div><div><span>RECONCILIATIONS</span><b id="result-reconciliations">0</b></div><div><span>AVG ERROR</span><b id="result-average-error">0.0 px</b></div></div><div class="result-actions"><button id="rematch" class="primary-button">Play again <span>↻</span></button><button class="secondary-button" data-route="lobby">Return to lobby</button></div></div>
       </section>
     </main>
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
-    <script type="module" src="./js/app.js?v=1.0.3"></script>
+    <script type="module" src="./js/app.js?v=1.1.0"></script>
   </body>
 </html>

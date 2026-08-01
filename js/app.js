@@ -1,4 +1,4 @@
-import { OBSTACLES, WORLD, collidesWithObstacle, stepPosition } from "./simulation.js?v=1.0.3";
+import { OBSTACLES, WORLD, collidesWithObstacle, stepPosition } from "./simulation.js?v=1.1.0";
 
 const VIEW_IDS = ["landing", "lobby", "game", "result"];
 const WIDTH = WORLD.width;
@@ -21,10 +21,16 @@ const elements = {
   activity: document.querySelector("#activity-bars"), toast: document.querySelector("#toast"),
   finalP1: document.querySelector("#final-p1"), finalP2: document.querySelector("#final-p2"),
   roomCode: document.querySelector("#room-code"), lobbyPlayer: document.querySelector("#lobby-player-one"),
+  lobbyPlayerOneStatus: document.querySelector("#lobby-player-one-status"), lobbyPlayerOneReady: document.querySelector("#lobby-player-one-ready"),
+  lobbyPlayerTwo: document.querySelector("#lobby-player-two"), lobbyPlayerTwoStatus: document.querySelector("#lobby-player-two-status"), lobbyPlayerTwoReady: document.querySelector("#lobby-player-two-ready"),
+  lobbyMatchStatus: document.querySelector("#lobby-match-status"), launchRoom: document.querySelector("#launch-room"),
   navRoomCode: document.querySelector("#nav-room-code"), navMode: document.querySelector("#nav-connection-mode"),
   connectionMode: document.querySelector("#connection-mode"), connectionStatus: document.querySelector("#connection-status"),
   connectionDetail: document.querySelector("#connection-detail"),
   arenaModeLabel: document.querySelector("#arena-mode-label"), arenaModeDetail: document.querySelector("#arena-mode-detail"),
+  averageRtt: document.querySelector("#perf-average-rtt"), performanceLoss: document.querySelector("#perf-loss"),
+  reconciliations: document.querySelector("#perf-reconciliations"), averageError: document.querySelector("#perf-average-error"),
+  resultAverageRtt: document.querySelector("#result-average-rtt"), resultReconciliations: document.querySelector("#result-reconciliations"), resultAverageError: document.querySelector("#result-average-error"),
 };
 
 const keys = new Set();
@@ -37,9 +43,11 @@ const players = {
 const network = {
   socket: null, session: null, connected: false, playerId: null, lastEvent: "",
   pendingInputs: [], remoteSnapshots: [], inputAccumulator: 0, predictionError: 0,
-  lastRemoteState: null, interpolationDelayMs: 100, ready: false,
+  lastRemoteState: null, interpolationDelayMs: 100, ready: false, wantsReady: false, lobbyPlayers: {},
   pingAccumulator: 0, pingSequence: 0, pendingPings: new Map(), rttMs: null,
   manualClose: false, reconnectAttempts: 0, reconnectTimer: null,
+  correction: { x: 0, y: 0 },
+  matchStats: { rttSamples: [], reconciliations: 0, totalError: 0, maxError: 0 },
   simulation: { latency: 0, jitter: 0, loss: 0, sent: 0, received: 0, dropped: 0, timers: new Set() },
 };
 
@@ -59,8 +67,20 @@ function showRoute(route) {
 function updateLobby() {
   if (!network.session) return;
   elements.roomCode.textContent = network.session.roomCode;
-  elements.lobbyPlayer.textContent = network.session.name;
   elements.navRoomCode.textContent = network.session.roomCode;
+  const p1 = network.lobbyPlayers.p1;
+  const p2 = network.lobbyPlayers.p2;
+  elements.lobbyPlayer.textContent = p1?.name || network.session.name;
+  elements.lobbyPlayerOneStatus.textContent = p1 ? (p1.ready ? "Ready for match" : "In lobby") : "Connecting to lobby";
+  elements.lobbyPlayerOneReady.textContent = p1 ? (p1.ready ? "READY" : "WAITING") : "CONNECTING";
+  elements.lobbyPlayerTwo.textContent = p2?.name || "Waiting for player";
+  elements.lobbyPlayerTwoStatus.textContent = p2 ? (p2.ready ? "Ready for match" : "Joined lobby — not ready") : "Share your code to begin";
+  elements.lobbyPlayerTwoReady.textContent = p2 ? (p2.ready ? "READY" : "WAITING") : "OPEN";
+  elements.lobbyPlayerTwoReady.classList.toggle("waiting", !p2 || !p2.ready);
+  elements.lobbyMatchStatus.textContent = network.ready
+    ? "Both players are ready. Starting authoritative match."
+    : p2 ? "Opponent joined. Both players must ready up." : "Waiting for an opponent to join.";
+  if (!network.connected) connectRoom();
 }
 
 function updateConnectionUI() {
@@ -69,9 +89,9 @@ function updateConnectionUI() {
   elements.navMode.textContent = online ? "LIVE SERVER" : reconnecting ? "RECONNECTING" : "LOCAL DEMO";
   elements.connectionMode.textContent = online ? "Authoritative server" : reconnecting ? "Connection recovery" : "Local simulation";
   elements.connectionStatus.textContent = online ? "Connected" : reconnecting ? "Reconnecting" : "Local mode";
-  elements.connectionDetail.textContent = online ? "FastAPI WebSocket" : reconnecting ? `Attempt ${network.reconnectAttempts}/3` : "Mock transport";
-  elements.arenaModeLabel.textContent = online ? "Authoritative state stream active" : reconnecting ? "Waiting to restore server connection" : "Local simulation active";
-  elements.arenaModeDetail.textContent = online ? "Each player controls their assigned token" : reconnecting ? "Input is paused until the room reconnects" : "Use two keyboard control sets to test the arena";
+  elements.connectionDetail.textContent = online ? (network.ready ? "FastAPI WebSocket · match active" : "FastAPI WebSocket · lobby ready check") : reconnecting ? `Attempt ${network.reconnectAttempts}/3` : "Mock transport";
+  elements.arenaModeLabel.textContent = online ? (network.ready ? "Authoritative state stream active" : "Waiting for both players to ready up") : reconnecting ? "Waiting to restore server connection" : "Local simulation active";
+  elements.arenaModeDetail.textContent = online ? (network.ready ? "Each player controls their assigned token" : "Movement is paused until both players confirm") : reconnecting ? "Input is paused until the room reconnects" : "Use two keyboard control sets to test the arena";
 }
 
 function simulationDelay() {
@@ -110,6 +130,8 @@ function receiveTransport(message) {
       const sentAt = network.pendingPings.get(message.id);
       if (sentAt) {
         network.rttMs = Math.round(performance.now() - sentAt);
+        network.matchStats.rttSamples.push(network.rttMs);
+        network.matchStats.rttSamples = network.matchStats.rttSamples.slice(-60);
         network.pendingPings.delete(message.id);
       }
       return;
@@ -117,6 +139,29 @@ function receiveTransport(message) {
     if (message.type === "error") { toast(message.message); addEvent(message.message); return; }
     if (message.type === "state") syncServerState(message);
   });
+}
+
+function observedLoss() {
+  const total = network.simulation.sent + network.simulation.received + network.simulation.dropped;
+  return total ? Math.round((network.simulation.dropped / total) * 100) : 0;
+}
+
+function performanceSummary() {
+  const { rttSamples, reconciliations, totalError, maxError } = network.matchStats;
+  const averageRtt = rttSamples.length ? Math.round(rttSamples.reduce((sum, value) => sum + value, 0) / rttSamples.length) : null;
+  const averageError = reconciliations ? totalError / reconciliations : 0;
+  return { averageRtt, averageError, maxError, reconciliations, loss: observedLoss() };
+}
+
+function updatePerformanceDashboard() {
+  const summary = performanceSummary();
+  elements.averageRtt.textContent = summary.averageRtt === null ? "—" : `${summary.averageRtt} ms`;
+  elements.performanceLoss.textContent = `${summary.loss}%`;
+  elements.reconciliations.textContent = String(summary.reconciliations);
+  elements.averageError.textContent = `${summary.averageError.toFixed(1)} px`;
+  elements.resultAverageRtt.textContent = summary.averageRtt === null ? "—" : `${summary.averageRtt} ms`;
+  elements.resultReconciliations.textContent = String(summary.reconciliations);
+  elements.resultAverageError.textContent = `${summary.averageError.toFixed(1)} px`;
 }
 
 function sendPing() {
@@ -159,17 +204,17 @@ function updateMetrics() {
   const activity = Math.min(1, keys.size / 2);
   const mockError = predictionEnabled ? (latency / 500) * (keys.size ? 1.1 : .2) : (latency / 500) * 22;
   const error = network.connected ? network.predictionError : mockError;
-  const simulatedTotal = network.simulation.sent + network.simulation.received + network.simulation.dropped;
-  const observedLoss = simulatedTotal ? Math.round((network.simulation.dropped / simulatedTotal) * 100) : 0;
+  const loss = observedLoss();
   elements.tick.textContent = simulation.tick.toLocaleString();
   elements.rtt.innerHTML = `${network.connected && network.rttMs !== null ? network.rttMs : latency + Math.round(jitter * .12)} <small>ms</small>`;
   elements.seq.textContent = String(simulation.sequence).padStart(3, "0");
   elements.error.innerHTML = `${error.toFixed(1)} <small>px</small>`;
   elements.pending.textContent = network.connected ? network.pendingInputs.length : 0;
-  elements.loss.innerHTML = `${observedLoss}<small>%</small>`;
+  elements.loss.innerHTML = `${loss}<small>%</small>`;
   simulation.activity.push(activity ? 30 + Math.random() * 65 : 8 + Math.random() * 14);
   simulation.activity.shift();
   elements.activity.innerHTML = simulation.activity.map((height) => `<i style="height:${height}%"></i>`).join("");
+  updatePerformanceDashboard();
 }
 
 function setTimer() {
@@ -183,11 +228,17 @@ function resetMatch() {
   Object.assign(players.two, { x: 941, y: 324, score: 0, chaser: false, trail: [], direction: { x: -1, y: 0 } });
   Object.assign(simulation, { tick: 1842, sequence: 0, timer: 90, accumulator: 0, lastFrame: 0, events: [], activity: Array(30).fill(0) });
   clearSimulationTimers();
-  Object.assign(network, { pendingInputs: [], remoteSnapshots: [], inputAccumulator: 0, predictionError: 0, lastRemoteState: null, lastEvent: "", ready: false, pingAccumulator: 0, pendingPings: new Map(), rttMs: null });
+  Object.assign(network, {
+    pendingInputs: [], remoteSnapshots: [], inputAccumulator: 0, predictionError: 0, lastRemoteState: null,
+    lastEvent: "", ready: false, pingAccumulator: 0, pendingPings: new Map(), rttMs: null,
+    correction: { x: 0, y: 0 }, matchStats: { rttSamples: [], reconciliations: 0, totalError: 0, maxError: 0 },
+  });
   Object.assign(network.simulation, { sent: 0, received: 0, dropped: 0 });
-  addEvent("Local arena initialized");
-  addEvent("Player 1 connected");
-  addEvent("Player 2 connected");
+  if (!network.session) {
+    addEvent("Local arena initialized");
+    addEvent("Player 1 connected");
+    addEvent("Player 2 connected");
+  }
   updateScoreboard(); updateMetrics(); setTimer();
 }
 
@@ -195,7 +246,11 @@ function startDemo() {
   if (!simulation.running) {
     resetMatch();
     simulation.running = true;
-    if (network.session) connectRoom(); else updateConnectionUI();
+    if (network.session) {
+      network.wantsReady = true;
+      connectRoom();
+      sendReadyState(true);
+    } else updateConnectionUI();
     requestAnimationFrame(frame);
   }
 }
@@ -206,6 +261,7 @@ function syncServerState(message) {
   network.ready = message.ready;
   network.session.roomCode = message.roomCode;
   const serverPlayers = message.players || {};
+  network.lobbyPlayers = serverPlayers;
   const localId = network.playerId;
   const remoteId = localId === "p1" ? "p2" : "p1";
   const localPlayer = localId === "p1" ? players.one : players.two;
@@ -222,6 +278,7 @@ function syncServerState(message) {
   });
 
   if (authoritativeLocal) {
+    const renderedBefore = { x: localPlayer.x + network.correction.x, y: localPlayer.y + network.correction.y };
     network.predictionError = Math.hypot(localPlayer.x - authoritativeLocal.x, localPlayer.y - authoritativeLocal.y);
     const reconciliationEnabled = document.querySelector("#reconciliation").checked;
     const predictionEnabled = document.querySelector("#prediction").checked;
@@ -232,6 +289,12 @@ function syncServerState(message) {
       network.pendingInputs.forEach((input) => Object.assign(localPlayer, stepPosition(localPlayer, input)));
     } else {
       network.pendingInputs = [];
+    }
+    if (reconciliationEnabled && network.predictionError > .35) {
+      network.correction = { x: renderedBefore.x - localPlayer.x, y: renderedBefore.y - localPlayer.y };
+      network.matchStats.reconciliations += 1;
+      network.matchStats.totalError += network.predictionError;
+      network.matchStats.maxError = Math.max(network.matchStats.maxError, network.predictionError);
     }
   }
 
@@ -247,13 +310,21 @@ function syncServerState(message) {
   simulation.timer = message.timer;
   if (message.event && message.event !== network.lastEvent) { addEvent(message.event); network.lastEvent = message.event; }
   updateScoreboard(); updateMetrics(); setTimer(); updateConnectionUI();
-  if (!message.ready) elements.message.textContent = "WAITING FOR PLAYER 2 TO OPEN MATCH";
+  if (routeFromHash() === "lobby") updateLobby();
+  if (!message.ready) elements.message.textContent = "WAITING FOR BOTH PLAYERS TO READY UP";
   if (message.event === "Match complete") {
     simulation.running = false;
     elements.finalP1.textContent = players.one.score;
     elements.finalP2.textContent = players.two.score;
+    updatePerformanceDashboard();
     setTimeout(() => navigate("result"), 500);
   }
+}
+
+function sendReadyState(ready) {
+  network.wantsReady = ready;
+  if (!network.socket || network.socket.readyState !== WebSocket.OPEN) return;
+  network.socket.send(JSON.stringify({ type: "ready", ready }));
 }
 
 function connectRoom() {
@@ -264,7 +335,10 @@ function connectRoom() {
   network.socket = new WebSocket(url);
   elements.connectionStatus.textContent = "Connecting";
   elements.connectionDetail.textContent = "Opening WebSocket";
-  network.socket.addEventListener("open", () => { network.reconnectAttempts = 0; });
+  network.socket.addEventListener("open", () => {
+    network.reconnectAttempts = 0;
+    if (network.wantsReady) sendReadyState(true);
+  });
   network.socket.addEventListener("message", (event) => {
     try { receiveTransport(JSON.parse(event.data)); } catch { addEvent("Malformed server message ignored"); }
   });
@@ -274,7 +348,7 @@ function connectRoom() {
     network.ready = false;
     network.pendingInputs = [];
     if (hadConnection) addEvent("Server connection closed");
-    if (!network.manualClose && network.session && routeFromHash() === "game" && network.reconnectAttempts < 3) {
+    if (!network.manualClose && network.session && ["lobby", "game"].includes(routeFromHash()) && network.reconnectAttempts < 3) {
       network.reconnectAttempts += 1;
       updateConnectionUI();
       network.reconnectTimer = setTimeout(connectRoom, 1500);
@@ -317,6 +391,21 @@ function interpolateRemotePlayer() {
   const y = a.y + (b.y - a.y) * amount;
   Object.assign(remotePlayer, { x, y, direction: amount < .5 ? a.direction : b.direction });
   recordTrail(remotePlayer);
+}
+
+function decayVisualCorrection(delta) {
+  if (!network.connected) return;
+  const decay = Math.exp(-14 * delta);
+  network.correction.x *= decay;
+  network.correction.y *= decay;
+  if (Math.abs(network.correction.x) < .05) network.correction.x = 0;
+  if (Math.abs(network.correction.y) < .05) network.correction.y = 0;
+}
+
+function renderedPlayer(player) {
+  const localPlayer = network.playerId === "p1" ? players.one : players.two;
+  if (!network.connected || player !== localPlayer) return player;
+  return { ...player, x: player.x + network.correction.x, y: player.y + network.correction.y };
 }
 
 function isKeyDown(player) {
@@ -383,6 +472,7 @@ function tick(delta) {
       network.pingAccumulator = 0;
     }
     interpolateRemotePlayer();
+    decayVisualCorrection(delta);
     return;
   }
   movePlayer(players.one, delta);
@@ -433,7 +523,7 @@ function drawPlayer(player) {
   if (player.chaser) { context.fillStyle = "rgba(17,17,17,.94)"; context.fillRect(player.x - 27, player.y - 36, 54, 15); context.fillStyle = "#ffffff"; context.font = "9px DM Mono"; context.textAlign = "center"; context.fillText("CHASER", player.x, player.y - 25); }
 }
 
-function draw() { drawArena(); drawPlayer(players.one); drawPlayer(players.two); }
+function draw() { drawArena(); drawPlayer(renderedPlayer(players.one)); drawPlayer(renderedPlayer(players.two)); }
 
 function frame(timestamp) {
   if (!simulation.running || routeFromHash() !== "game") return;
@@ -446,7 +536,17 @@ function frame(timestamp) {
 
 function bindControls() {
   document.querySelectorAll("[data-route]").forEach((button) => button.addEventListener("click", () => { if (button.classList.contains("local-demo")) network.session = null; navigate(button.dataset.route); }));
-  document.querySelector("#leave-demo").addEventListener("click", () => { network.manualClose = true; clearTimeout(network.reconnectTimer); clearSimulationTimers(); network.socket?.close(); network.connected = false; network.ready = false; navigate(network.session ? "lobby" : "landing"); });
+  document.querySelector("#leave-demo").addEventListener("click", () => {
+    network.manualClose = true;
+    network.wantsReady = false;
+    sendReadyState(false);
+    clearTimeout(network.reconnectTimer);
+    clearSimulationTimers();
+    network.socket?.close();
+    network.connected = false;
+    network.ready = false;
+    navigate(network.session ? "lobby" : "landing");
+  });
   document.querySelector("#rematch").addEventListener("click", () => navigate("game"));
   document.querySelector("#sound-toggle").addEventListener("click", (event) => { simulation.muted = !simulation.muted; event.currentTarget.textContent = simulation.muted ? "♩̸" : "♩"; toast(simulation.muted ? "Sound cues muted" : "Sound cues enabled"); });
   ["copy-room", "share-room"].forEach((id) => document.querySelector(`#${id}`).addEventListener("click", async () => { const code = network.session?.roomCode || "X7K2"; try { await navigator.clipboard.writeText(id === "copy-room" ? code : `${location.origin}${location.pathname}#lobby?room=${code}`); toast(id === "copy-room" ? "Room code copied" : "Invite link copied"); } catch { toast(`Room code: ${code}`); } }));
@@ -469,7 +569,11 @@ function bindControls() {
       network.session = { roomCode: room.roomCode, name }; navigate("lobby");
     } catch (error) { toast(error.message || "Room not found"); }
   });
-  document.querySelector("#launch-room").addEventListener("click", () => { if (!network.session) { toast("Create or join a room first"); return; } navigate("game"); });
+  document.querySelector("#launch-room").addEventListener("click", () => {
+    if (!network.session) { toast("Create or join a room first"); return; }
+    network.wantsReady = true;
+    navigate("game");
+  });
   document.querySelector("#panel-collapse").addEventListener("click", (event) => { const body = document.querySelector("#panel-body"); body.classList.toggle("is-hidden"); event.currentTarget.textContent = body.classList.contains("is-hidden") ? "+" : "−"; });
   ["latency", "packet-loss", "jitter"].forEach((id) => document.querySelector(`#${id}`).addEventListener("input", (event) => {
     const value = Number(event.target.value);

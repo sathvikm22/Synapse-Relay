@@ -10,6 +10,7 @@ Turn the working multiplayer prototype into a complete interview and deployment 
 - Docker and Render configuration for deploying frontend and backend together.
 - Architecture, message-protocol, testing, deployment, and interview documentation.
 - A final code alignment pass so client-side prediction follows the server collision order.
+- A live-ready lobby, smooth reconciliation rendering, protected WebSocket input handling, and match telemetry dashboard.
 - Phase-specific implementation, issues, and test records.
 
 ## Acceptance criteria

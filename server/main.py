@@ -6,9 +6,11 @@ import asyncio
 import json
 import random
 import string
+from collections import deque
 from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
+from time import monotonic
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
@@ -24,6 +26,9 @@ WIDTH, HEIGHT = 1120, 650
 PLAYER_RADIUS = 15
 TAG_DISTANCE = PLAYER_RADIUS * 2.25
 WIN_SCORE = 5
+MAX_INPUTS_PER_SECOND = 90
+MAX_MESSAGE_BYTES = 512
+MAX_INPUT_SEQUENCE = 2_147_483_647
 OBSTACLES = (
     (455, 226, 210, 28), (546, 358, 28, 165), (149, 154, 115, 27),
     (848, 457, 119, 28), (176, 459, 29, 95), (892, 114, 29, 96),
@@ -53,7 +58,9 @@ class Player:
     spawn_y: int
     chaser: bool
     score: int = 0
+    ready: bool = False
     input: InputState = field(default_factory=InputState)
+    input_timestamps: deque[float] = field(default_factory=deque)
     socket: WebSocket | None = None
 
     def snapshot(self) -> dict:
@@ -64,6 +71,7 @@ class Player:
             "y": self.y,
             "score": self.score,
             "chaser": self.chaser,
+            "ready": self.ready,
             "lastProcessedSeq": self.input.seq,
         }
 
@@ -80,7 +88,7 @@ class Room:
 
 
 rooms: dict[str, Room] = {}
-app = FastAPI(title="Synapse Relay", version="1.0.0")
+app = FastAPI(title="Synapse Relay", version="1.1.0")
 
 
 def clean_name(name: str) -> str:
@@ -99,6 +107,34 @@ def new_player(player_id: Literal["p1", "p2"], name: str) -> Player:
     if player_id == "p1":
         return Player(player_id, name, 175, 323, 175, 323, True)
     return Player(player_id, name, 941, 324, 941, 324, False)
+
+
+def room_is_ready(room: Room) -> bool:
+    """A match only advances after both connected players explicitly ready up."""
+    return len(room.players) == 2 and all(player.ready for player in room.players.values())
+
+
+def valid_input_message(message: dict) -> bool:
+    """Keep the authoritative input contract narrow and type-safe."""
+    sequence = message.get("seq")
+    directions = ("up", "down", "left", "right")
+    return (
+        isinstance(sequence, int)
+        and not isinstance(sequence, bool)
+        and 0 <= sequence <= MAX_INPUT_SEQUENCE
+        and all(isinstance(message.get(direction), bool) for direction in directions)
+    )
+
+
+def input_rate_allowed(player: Player) -> bool:
+    """Allow short movement bursts while discarding WebSocket input floods."""
+    now = monotonic()
+    while player.input_timestamps and now - player.input_timestamps[0] >= 1:
+        player.input_timestamps.popleft()
+    if len(player.input_timestamps) >= MAX_INPUTS_PER_SECOND:
+        return False
+    player.input_timestamps.append(now)
+    return True
 
 
 def collides_with_obstacle(x: int, y: int) -> bool:
@@ -151,7 +187,8 @@ def room_payload(room: Room, event: str | None = None) -> dict:
         "type": "state",
         "tick": room.tick,
         "timer": room.timer,
-        "ready": len(room.players) == 2,
+        "ready": room_is_ready(room),
+        "playerCount": len(room.players),
         "players": {player_id: player.snapshot() for player_id, player in room.players.items()},
     }
     if event:
@@ -178,8 +215,8 @@ async def run_room(room: Room) -> None:
         while room.running:
             await asyncio.sleep(TICK_SECONDS)
             async with room.lock:
-                if len(room.players) < 2:
-                    await broadcast(room, room_payload(room, "Waiting for a second player"))
+                if not room_is_ready(room):
+                    await broadcast(room, room_payload(room, "Waiting for both players to ready up"))
                     continue
                 room.tick += 1
                 for player in room.players.values():
@@ -244,18 +281,45 @@ async def game_socket(websocket: WebSocket, room_code: str) -> None:
         await broadcast(room, room_payload(room, f"{name} connected"))
     try:
         while True:
-            message = json.loads(await websocket.receive_text())
+            raw_message = await websocket.receive_text()
+            if len(raw_message) > MAX_MESSAGE_BYTES:
+                await websocket.send_json({"type": "error", "message": "Message too large"})
+                continue
+            try:
+                message = json.loads(raw_message)
+            except json.JSONDecodeError:
+                await websocket.send_json({"type": "error", "message": "Malformed message ignored"})
+                continue
+            if not isinstance(message, dict):
+                await websocket.send_json({"type": "error", "message": "Invalid message ignored"})
+                continue
             message_type = message.get("type")
             if message_type == "ping":
                 await websocket.send_json({"type": "pong", "id": message.get("id")})
+                continue
+            if message_type == "ready":
+                if not isinstance(message.get("ready"), bool):
+                    await websocket.send_json({"type": "error", "message": "Ready state must be true or false"})
+                    continue
+                async with room.lock:
+                    current = room.players.get(player.player_id)
+                    if current is None:
+                        continue
+                    current.ready = message["ready"]
+                    event = f"{current.name} is ready" if current.ready else f"{current.name} is waiting"
+                    if room_is_ready(room):
+                        event = "Both players ready — match starting"
+                    await broadcast(room, room_payload(room, event))
                 continue
             if message_type != "input":
                 continue
             async with room.lock:
                 current = room.players.get(player.player_id)
-                if current is None:
+                if current is None or not room_is_ready(room):
                     continue
-                sequence = int(message.get("seq", 0))
+                if not valid_input_message(message) or not input_rate_allowed(current):
+                    continue
+                sequence = message["seq"]
                 if sequence < current.input.seq:
                     continue
                 current.input = InputState(
@@ -263,7 +327,7 @@ async def game_socket(websocket: WebSocket, room_code: str) -> None:
                     left=bool(message.get("left")), right=bool(message.get("right")),
                     seq=sequence,
                 )
-    except (WebSocketDisconnect, json.JSONDecodeError):
+    except WebSocketDisconnect:
         pass
     finally:
         async with room.lock:

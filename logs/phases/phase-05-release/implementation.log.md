@@ -10,3 +10,4 @@
 - Added architecture, protocol, testing, deployment, and interview documents.
 - Completed the Phase 5 documentation and logging set.
 - Added a follow-up deployment usability fix: touch D-pad controls for coarse-pointer devices, explicit waiting text until both players enter the match, and quiet handling for platform HEAD/favicon requests.
+- Added a post-release multiplayer quality update: live lobby presence, explicit per-player ready flags, server-paused matches until both players are ready, smooth visual reconciliation, WebSocket type/size/rate guards, and a four-metric match dashboard.

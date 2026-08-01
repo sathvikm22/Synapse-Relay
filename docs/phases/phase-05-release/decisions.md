@@ -15,3 +15,15 @@ The server tests use FastAPI’s existing `TestClient` with Python `unittest`. T
 ## Record real issues only
 
 The Phase 5 issue log documents the prediction-contract mismatch found during the final alignment pass. No artificial errors were added simply to populate the log.
+
+## Keep lobby state inside the existing authoritative room
+
+The ready system uses the same WebSocket room as gameplay rather than a second matchmaking service. This keeps the demo small and makes opponent presence, readiness, and game authority part of one understandable state machine.
+
+## Smooth correction visually, not authoritatively
+
+The browser still resets its internal simulation to the server snapshot and replays unacknowledged input. Only the rendered position receives a decaying offset. This keeps server convergence correct while making corrections look polished.
+
+## Set the input limit above normal gameplay traffic
+
+The server accepts at most 90 input messages per second per player. The normal client sends at 30 Hz, so the cap allows short scheduling bursts while limiting simple message floods without adding external infrastructure.

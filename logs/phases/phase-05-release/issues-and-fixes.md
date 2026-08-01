@@ -31,3 +31,21 @@ The project does not require secrets to run. Deployment provider credentials and
 **Problem:** The deployed server returned the current CSS, but a previously opened browser tab continued to use its cached stylesheet after a redeploy.
 
 **Fix:** The root HTML now uses a release version on the CSS, client module, and shared simulation-module URLs. Because the root document is served with `Cache-Control: no-store`, every navigation fetches the matching release assets.
+
+## Connected players could not tell whether the match had actually started
+
+**Problem:** A room having two open WebSockets was previously the same condition used to start the match. Players could not distinguish an opponent joining from an opponent being ready to play.
+
+**Fix:** Added a server-backed ready flag for each player, live lobby presence, and an explicit waiting state. The authoritative tick loop now remains paused until both flags are true.
+
+## Reconciliation could appear as a position snap
+
+**Problem:** Applying an authoritative snapshot directly made a divergent local player visibly jump to the corrected position.
+
+**Fix:** The authoritative simulation still resets immediately, but the rendered local token receives a small correction offset that decays over successive animation frames.
+
+## WebSocket input trusted loosely shaped messages
+
+**Problem:** Earlier input handling coerced values and had no explicit per-player flood bound.
+
+**Fix:** The server now requires bounded integer sequences and boolean directions, ignores oversized or malformed messages, and caps input at 90 messages per second per player.
